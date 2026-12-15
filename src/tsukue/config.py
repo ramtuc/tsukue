@@ -128,4 +128,9 @@ def load_config(explicit: str | None = None, cwd: Path | None = None) -> Config:
     local = path.with_name(LOCAL_NAME)
     if local.is_file():
         data = deep_merge(data, _read(local))
+    unknown = sorted(set(data["redact"]["builtin"]) - set(BUILTIN))
+    if unknown:
+        # Found here, not when a log is written: a mistyped rule would leave things unhidden.
+        raise TsukueError(f"[redact] builtin: unknown redact rule: {', '.join(unknown)} "
+                          f"(known: {', '.join(BUILTIN)})")
     return Config(data, path.parent, path)

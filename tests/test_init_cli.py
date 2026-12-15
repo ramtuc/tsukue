@@ -54,5 +54,6 @@ def test_unexpected_error_is_not_reported_as_a_fail(monkeypatch, capsys):
 
 def test_unknown_redact_rule_is_a_usage_error(tmp_path):
     (tmp_path / "tsukue.toml").write_text('[redact]\nbuiltin = ["wify"]\n', encoding="utf-8")
+    # Whatever the command: a mistyped rule must not go unnoticed until a log is written.
     with pytest.raises(TsukueError, match="unknown redact rule: wify"):
-        load_config(cwd=tmp_path).redactor()
+        load_config(cwd=tmp_path)
