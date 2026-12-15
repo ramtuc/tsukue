@@ -1,7 +1,7 @@
 """OWON VDS series PC oscilloscopes, through the SCPI server of the PC software.
 
 The scope itself is not reached directly: OWON's PC software (VDS_S2 etc.) opens
-a TCP port on the PC while it runs (5188 by default) and accepts the commands of
+a TCP port on the PC while it runs (5188 with VDS_S2 2.0.13) and accepts the commands of
 "VDS Series SCPI Protocol". No VISA library is needed, a plain socket is enough.
 """
 from __future__ import annotations

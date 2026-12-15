@@ -278,3 +278,47 @@ def test_timeout_leaves_nothing_untidied(tmp_path, monkeypatch):
     for name, text in left.items():
         assert "taro" not in text and str(tmp_path) not in text, name
     assert not [name for name in left if name.endswith(".raw")]
+
+
+def _jpeg_with_iptc(path):
+    """A JPEG with nothing but an IPTC record (the city) in its APP13 block."""
+    Image.new("RGB", (64, 48), (10, 120, 60)).save(path)
+    data = path.read_bytes()
+    record = b"\x1c\x02\x5a" + (5).to_bytes(2, "big") + b"Kyoto"          # IPTC 2:90, City
+    block = (b"Photoshop 3.0\x00" + b"8BIM" + b"\x04\x04" + b"\x00\x00"
+             + len(record).to_bytes(4, "big") + record)
+    segment = b"\xff\xed" + (len(block) + 2).to_bytes(2, "big") + block
+    assert data[2:4] == b"\xff\xe0"                                        # JFIF header first
+    after_jfif = 4 + int.from_bytes(data[4:6], "big")
+    path.write_bytes(data[:after_jfif] + segment + data[after_jfif:])
+
+
+def test_iptc_only_photo_is_not_called_clean(tmp_path, capsys):
+    import argparse
+
+    src = tmp_path / "caption.jpg"
+    _jpeg_with_iptc(src)
+    report = photo.inspect(src)
+    assert report["iptc"] and report["exif_tags"] == 0 and not photo.is_clean(report)
+    args = argparse.Namespace(paths=[str(tmp_path)], check=True, out=None, max_px=None)
+    assert photo.run(args, None) == 1
+    assert "DIRTY  caption.jpg" in capsys.readouterr().out
+    photo.clean(src, tmp_path / "clean" / "caption.jpg", max_px=1600, quality=85)
+    assert b"Kyoto" not in (tmp_path / "clean" / "caption.jpg").read_bytes()
+    assert photo.is_clean(photo.inspect(tmp_path / "clean" / "caption.jpg"))
+
+
+def test_other_jpeg_names_and_camera_raw_are_not_passed_over(tmp_path, capsys):
+    import argparse
+
+    _photo_with_exif(tmp_path / "phone.jfif")               # a JPEG under another name
+    _photo_with_exif(tmp_path / "old.jpe")
+    (tmp_path / "IMG_0001.CR2").write_bytes(b"camera raw, not looked into")
+    args = argparse.Namespace(paths=[str(tmp_path)], check=True, out=None, max_px=None)
+    assert photo.run(args, None) == 1
+    out = capsys.readouterr().out
+    assert "DIRTY  phone.jfif" in out and "DIRTY  old.jpe" in out and "SKIP   IMG_0001.CR2" in out
+    assert "0 clean, 2 with metadata, 1 not checked" in out
+    photo.clean(tmp_path / "phone.jfif", tmp_path / "clean" / "phone.jfif", max_px=1600, quality=85)
+    with Image.open(tmp_path / "clean" / "phone.jfif") as img:
+        assert img.format == "JPEG"

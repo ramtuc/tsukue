@@ -101,6 +101,8 @@ tsukue init
 
 `tsukue.toml` と `.vscode/tasks.json` ができます。`tsukue.toml` の `[project]` と `[board]` を自分の物に合わせます。
 
+git を使っているプロジェクトでは、`.gitignore` に `runs/` と `tsukue.local.toml` を足します。`runs/` は結果のフォルダ、`tsukue.local.toml` はその PC だけの設定です。`tsukue init` は `.gitignore` を書き換えませんが、足りない行があれば最後に知らせます。
+
 VS Code では、Ctrl+Shift+B（既定のビルドタスク）が `tsukue run` です。
 
 ## 設定
@@ -170,13 +172,13 @@ tsukue -c examples/variants/panic.toml test --flash
 ### ESP-IDF
 
 - Windows では、環境変数 `IDF_PATH` があれば（ESP-IDF の端末の中なら）その `idf.py` を、無ければ `eim run "idf.py ..."` を呼びます。ほかの OS では、PATH の `idf.py` を呼びます
-- Git Bash から呼んでも動くように、子プロセスの環境変数から `MSYSTEM` を外しています（`idf.py` は `MSYSTEM` があると動きません）
+- Git Bash から呼んでも動くように、子プロセスの環境変数から `MSYSTEM` を外しています（`idf.py` は、`MSYSTEM` があると、警告を出すだけで何もせずに、終了コード 0 で終わります）
 - `eim run` は `idf.py` が失敗しても 0 を返すので、`idf.py` の終了コードを別に受け取っています
 - ビルドの出力に出るフルパスは、`tsukue.toml` のあるフォルダからの相対パスに直して出します。エディタは、そのフォルダを開いていればファイルを開けます
 
 ### オシロスコープ（OWON VDS シリーズ）
 
-- オシロに直接ではなく、**PC で動いている OWON のソフト**（VDS_S2 など）に TCP でつなぎます。ソフトを起動すると SCPI のサーバーが動きます（既定のポートは 5188）
+- オシロに直接ではなく、**PC で動いている OWON のソフト**（VDS_S2 など）に TCP でつなぎます。ソフトを起動すると SCPI のサーバーが動きます（手元の VDS_S2 2.0.13 では、ポートは 5188 でした。違うときは `[scope] port` に書きます）
 - コマンドは OWON の「VDS Series SCPI Protocol」のとおりです
 - `tsukue scope idn` は確かめました。`measure`・`wave` は、まだ実機で確かめていません
 
@@ -185,11 +187,15 @@ tsukue -c examples/variants/panic.toml test --flash
 - ネットリスト（`.cir`、`.net`）を `LTspice.exe -b` で回します
 - 変える値は、ネットリストに `.param C1=1u` の形で書いておきます。`[spice.sweep]` の名前と同じ行を書き換えます
 - 結果は `.meas` で取ります。`.log` の `名前: 式=値` の行を読みます
-- LTspice が書く `.log` にはフルパスが入るので、相対パスに直し、伏せてから書き直します。波形のファイル（`.raw`、`.op.raw`）にもフルパスが入るので、既定では残しません。残すときは `[spice] keep_raw = true` にします（中のパスはそのままです）
+- `.include`・`.lib` で別のファイルを読むときは、フルパスで書きます。ネットリストは `runs/` の下に写してから回すので、相対パスでは見つからず、結果なし（終了コード 1）で終わります
+- `runs/` に残すファイルは、LTspice が終わった後で（時間切れのときも）、相対パスに直し、伏せてから書き直します。LTspice が書く `.log` と、ネットリストの写しです。回路図から書き出したネットリストには、回路図やライブラリのフルパスが入っています
+- 伏せた後のネットリストの写しは、パスが `<home>` などに変わっているので、そのままでは LTspice で回し直せない事があります。回し直すときは、元のネットリストを使います
+- 波形のファイル（`.raw`、`.op.raw`）にもフルパスが入るので、既定では残しません。残すときは `[spice] keep_raw = true` にします（中のパスはそのままです）
 
 ### 写真
 
-- 扱うのは JPEG・PNG・WebP です。HEIC や TIFF などの画像は `SKIP` と表示し、終了コードを 1 にします。見ていない物を「残っていない」とは言いません
+- 扱うのは JPEG（`.jpg`・`.jpeg`・`.jpe`・`.jfif`）・PNG・WebP です。HEIC、TIFF、カメラの RAW などの画像は `SKIP` と表示し、終了コードを 1 にします。見ていない物を「残っていない」とは言いません
+- 調べるのは、EXIF（GPS を含む）、XMP、IPTC（JPEG に入る、地名や撮影者の名前など）、PNG のテキストと JPEG のコメントです
 - `--check` は、フォルダの下のフォルダまで調べます。消すほう（`--check` なし）は、渡したフォルダの直下だけを扱い、下のフォルダは `SKIP` と表示します
 
 ### Claude

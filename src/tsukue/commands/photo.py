@@ -3,9 +3,9 @@
 The input files are never changed. After writing each output file, it is opened
 again to make sure nothing is left in it.
 
-Handled: JPEG, PNG, WebP. Other image files (HEIC, TIFF, ...) and, when cleaning,
-subfolders are listed as SKIP and make the exit code 1: the command never says
-"all clean" about something it did not look at.
+Handled: JPEG, PNG, WebP. Other image files (HEIC, TIFF, camera RAW, ...) and, when
+cleaning, subfolders are listed as SKIP and make the exit code 1: the command never
+says "all clean" about something it did not look at.
 """
 from __future__ import annotations
 
@@ -13,9 +13,12 @@ from pathlib import Path
 
 from .. import TsukueError
 
-EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+JPEG_EXTENSIONS = {".jpg", ".jpeg", ".jpe", ".jfif"}
+EXTENSIONS = JPEG_EXTENSIONS | {".png", ".webp"}
 # Image files this command does not look into. They are reported, never passed over.
-OTHER_IMAGES = {".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".dng", ".jxl"}
+OTHER_IMAGES = {".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".jxl",
+                # camera RAW files
+                ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2"}
 GPS_IFD = 0x8825
 
 
@@ -25,7 +28,7 @@ def register(sub) -> None:
     p.add_argument("--out", help="output folder (default: a 'clean' folder next to each input)")
     p.add_argument("--check", action="store_true",
                    help="change nothing; look into the folders and everything below them; exit 1 if an "
-                        "image still carries EXIF, GPS or XMP, or if an image could not be checked")
+                        "image still carries EXIF, GPS, XMP or IPTC, or if an image could not be checked")
     p.add_argument("--max-px", type=int, default=None, help="longest side after shrinking (default: [photo] max_px)")
     p.set_defaults(func=run)
 
@@ -45,17 +48,23 @@ def inspect(path: Path) -> dict:
         # PNG text chunks (any name), and the comment of a JPEG / GIF.
         text = sorted(set(getattr(img, "text", None) or {})
                       | {k for k in info if isinstance(k, str) and k.lower() == "comment"})
-        return {"size": img.size, "exif_tags": len(exif), "gps": gps, "xmp": xmp, "text": text}
+        # The APP13 ("Photoshop") block of a JPEG: IPTC captions, place names and the
+        # author's name are kept there.
+        iptc = "photoshop" in info
+        return {"size": img.size, "exif_tags": len(exif), "gps": gps, "xmp": xmp, "iptc": iptc, "text": text}
 
 
 def is_clean(report: dict) -> bool:
-    return report["exif_tags"] == 0 and not report["gps"] and not report["xmp"] and not report["text"]
+    return (report["exif_tags"] == 0 and not report["gps"] and not report["xmp"]
+            and not report["iptc"] and not report["text"])
 
 
 def describe(report: dict) -> str:
     w, h = report["size"]
     parts = [f"{w}x{h}", f"EXIF {report['exif_tags']} tags", f"GPS {'yes' if report['gps'] else 'no'}",
              f"XMP {'yes' if report['xmp'] else 'no'}"]
+    if report["iptc"]:
+        parts.append("IPTC yes")
     if report["text"]:
         parts.append("text " + ",".join(report["text"]))
     return "  ".join(parts)
@@ -69,7 +78,7 @@ def clean(src: Path, dst: Path, max_px: int, quality: int) -> None:
     with Image.open(src) as img:
         img = ImageOps.exif_transpose(img)  # turn the pixels, so the orientation tag is not needed
         icc = img.info.get("icc_profile")
-        jpeg = dst.suffix.lower() in (".jpg", ".jpeg")
+        jpeg = dst.suffix.lower() in JPEG_EXTENSIONS
         if jpeg and img.mode != "RGB":
             img = img.convert("RGB")
         elif img.mode not in ("RGB", "RGBA", "L", "LA", "P"):

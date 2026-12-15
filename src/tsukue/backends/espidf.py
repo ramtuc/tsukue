@@ -6,8 +6,9 @@ Three ways to reach idf.py, tried in this order:
   3. ESP-IDF Installation Manager: eim run "idf.py ..."
 
 Things this module takes care of so that the caller does not have to:
-  - idf.py refuses to work when the variable MSYSTEM is set (Git Bash sets it),
-    so it is removed from the child's environment.
+  - When the variable MSYSTEM is set (Git Bash sets it), idf.py only prints a
+    warning and exits with 0 without doing anything, so the variable is removed
+    from the child's environment.
   - `eim run` returns 0 even when idf.py failed, so the real exit code is printed
     by the shell that eim starts and picked up here.
   - Output is read through a pipe and passed on line by line.

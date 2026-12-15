@@ -57,3 +57,20 @@ def test_unknown_redact_rule_is_a_usage_error(tmp_path):
     # Whatever the command: a mistyped rule must not go unnoticed until a log is written.
     with pytest.raises(TsukueError, match="unknown redact rule: wify"):
         load_config(cwd=tmp_path)
+
+
+def test_init_says_what_gitignore_lacks(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["init"]) == 0
+    out = capsys.readouterr().out
+    assert "add to .gitignore:  runs/  tsukue.local.toml" in out
+    assert not (tmp_path / ".gitignore").exists()            # init only tells; it does not write it
+
+    (tmp_path / ".gitignore").write_text("build/\n/runs/\n", encoding="utf-8")
+    assert cli.main(["init"]) == 0
+    out = capsys.readouterr().out
+    assert "add to .gitignore:  tsukue.local.toml" in out and "runs/" not in out.split("add to .gitignore:")[1]
+
+    (tmp_path / ".gitignore").write_text("runs/\ntsukue.local.toml\n", encoding="utf-8")
+    assert cli.main(["init"]) == 0
+    assert ".gitignore" not in capsys.readouterr().out
