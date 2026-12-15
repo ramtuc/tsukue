@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from .. import TsukueError, runs
@@ -88,21 +89,32 @@ def read_log(path: Path) -> str:
     return data.decode("utf-8", "replace")
 
 
-def tidy_outputs(cfg, deck: Path, keep_raw: bool) -> str:
-    """Make what LTspice left next to `deck` safe to keep, and return the log text.
+def tidy_outputs(cfg, deck: Path, keep_raw: bool) -> str | None:
+    """Make the files of one case safe to keep. Returns the log text, or None if there is no log.
 
-    LTspice writes these files itself, with the full path of the netlist in them.
-    The .log is rewritten with relative paths and the usual redaction. The waveform
-    files (.raw, .op.raw) carry the path in a binary file, so they are removed
-    unless [spice] keep_raw is set.
+    Called after LTspice has ended, however it ended (also after a timeout).
+
+    - The copy of the netlist: one exported from a schematic names the schematic
+      and the library files by their full path. LTspice needed those to run; the
+      copy that stays in runs/ is rewritten with relative paths and the usual redaction.
+    - The .log, which LTspice writes with the full path of the netlist: the same.
+    - The waveform files (.raw, .op.raw) carry the path in a binary header, so they
+      are removed unless [spice] keep_raw is set.
     """
-    log = deck.with_suffix(".log")
-    text = cfg.redactor().apply(cfg.shorten(read_log(log).replace("\r\n", "\n")))
-    log.write_text(text, encoding="utf-8", newline="\n")
+    redactor = cfg.redactor()
+    texts: dict[Path, str] = {}
+    for f in (deck, deck.with_suffix(".log")):
+        if f.is_file():
+            texts[f] = redactor.apply(cfg.shorten(read_log(f).replace("\r\n", "\n")))
+            f.write_text(texts[f], encoding="utf-8", newline="\n")
     if not keep_raw:
-        for extra in (deck.with_suffix(".raw"), deck.with_suffix(".op.raw")):
-            extra.unlink(missing_ok=True)
-    return text
+        for raw in sorted(deck.parent.glob("*.raw")):
+            try:
+                raw.unlink()
+            except OSError as e:  # still open somewhere: say so, a full path is in it
+                print(f"tsukue: warning: could not remove {cfg.show(raw)} ({type(e).__name__}); "
+                      "it carries the full path of this PC", file=sys.stderr)
+    return texts.get(deck.with_suffix(".log"))
 
 
 def cases(sweep: dict) -> list[dict[str, str]]:
@@ -136,14 +148,17 @@ def run(args, cfg) -> int:
         case_dir.mkdir()
         deck = case_dir / netlist_path.name
         deck.write_text(set_params(source, params), encoding="utf-8", newline="\n")
+        log_text = None
         try:
             subprocess.run([str(exe), "-b", deck.name], cwd=case_dir, timeout=args.timeout, check=False)
         except subprocess.TimeoutExpired:
             raise TsukueError(f"LTspice did not finish within {args.timeout:g} s ({label})") from None
-        log = deck.with_suffix(".log")
-        if not log.is_file():
+        finally:
+            # Whatever happened (timeout, Ctrl+C): nothing with a full path stays in runs/.
+            log_text = tidy_outputs(cfg, deck, spice["keep_raw"])
+        if log_text is None:
             raise TsukueError(f"LTspice wrote no log for {label}")
-        measures = parse_log(tidy_outputs(cfg, deck, spice["keep_raw"]), names)
+        measures = parse_log(log_text, names)
         # A case with no result, or with a failed .meas, makes the whole command fail.
         bad = bad or not measures or any(v is None for v in measures.values())
         rows.append({"case": index, **params, **measures})

@@ -189,3 +189,92 @@ def test_cleaning_says_which_folders_it_left_alone(tmp_path, capsys):
     (photos / "day2" / "b.jpg").unlink()
     (photos / "day2").rmdir()
     assert photo.run(args, cfg) == 0                       # its own output folder is not a "skip"
+
+
+# --- tsukue spice, from the netlist to the files left in runs/ (LTspice itself is replaced) ---
+
+EXPORTED = (                                  # what LTspice writes when it exports a schematic
+    "* C:\\Users\\taro\\Documents\\LTspice\\rc.asc\n"
+    "V1 in 0 PULSE(0 3.3 0 1u 1u 0.5m 1m)\n"
+    "R1 in out 1k\n"
+    "C1 out 0 {C1}\n"
+    "D1 out 0 1N4148\n"
+    ".param C1=1u\n"
+    ".lib C:\\Users\\taro\\AppData\\Local\\LTspice\\lib\\cmp\\standard.dio\n"
+    ".tran 0 1 0.9\n"
+    ".meas TRAN vavg AVG V(out) FROM 0.95 TO 1\n"
+    ".end\n"
+)
+
+
+def _spice_project(tmp_path, monkeypatch, after_run):
+    """A project with the netlist above, and a stand-in for LTspice.
+
+    The stand-in writes what the real one writes next to the netlist (its full path
+    is in each file), then calls `after_run`.
+    """
+    import argparse
+
+    from tsukue.config import Config, load_config
+    from tsukue.redact import Redactor
+
+    (tmp_path / "tsukue.toml").write_text(
+        '[spice]\nnetlist = "rc.net"\n[spice.sweep]\nC1 = ["1u"]\n', encoding="utf-8")
+    (tmp_path / "rc.net").write_text(EXPORTED, encoding="utf-8")
+
+    def fake_ltspice(cmd, cwd, timeout, check):
+        deck = cwd / cmd[2]
+        assert "C:\\Users\\taro\\AppData" in deck.read_text(encoding="utf-8")   # LTspice needs the real path
+        deck.with_suffix(".log").write_text(
+            f"LTspice 26.2.1 for Windows\nCircuit: {deck}\n\nFiles loaded:\n{deck}\n"
+            "C:\\Users\\taro\\AppData\\Local\\LTspice\\lib\\cmp\\standard.dio\n\n"
+            "vavg: AVG(V(out))=1.65 FROM 0.95 TO 1\n", encoding="utf-8")
+        for name in (".raw", ".op.raw"):
+            deck.with_suffix(name).write_bytes(f"Title: * {deck}\n".encode("utf-16-le"))
+        after_run(cmd, timeout)
+
+    monkeypatch.setattr(spice, "find_ltspice", lambda configured="": tmp_path / "LTspice.exe")
+    monkeypatch.setattr(spice.subprocess, "run", fake_ltspice)
+    # The same made-up PC on every machine that runs this test.
+    monkeypatch.setattr(Config, "redactor", lambda self: Redactor(
+        hostname="DESK-PC01", username="taro", home="C:\\Users\\taro"))
+    return load_config(cwd=tmp_path), argparse.Namespace(netlist=None, timeout=5)
+
+
+def _left_in_runs(tmp_path):
+    """Every file below runs/, as text: {relative name: content}."""
+    out = {}
+    for f in sorted((tmp_path / "runs").rglob("*")):
+        if f.is_file():
+            data = f.read_bytes()
+            out[f.relative_to(tmp_path / "runs").as_posix()] = (
+                data.decode("utf-8", "replace") + data.decode("utf-16-le", "replace"))
+    return out
+
+
+def test_exported_netlist_leaves_no_user_path_in_runs(tmp_path, monkeypatch, capsys):
+    cfg, args = _spice_project(tmp_path, monkeypatch, after_run=lambda cmd, timeout: None)
+    assert spice.run(args, cfg) == 0
+    assert "vavg=1.65" in capsys.readouterr().out
+    left = _left_in_runs(tmp_path)
+    copy = next(text for name, text in left.items() if name.endswith("/rc.net"))
+    assert copy.startswith("* <home>") and ".lib <home>" in copy and ".param C1=1u" in copy
+    for name, text in left.items():
+        assert "taro" not in text and str(tmp_path) not in text, name
+    assert not [name for name in left if name.endswith(".raw")]
+
+
+def test_timeout_leaves_nothing_untidied(tmp_path, monkeypatch):
+    import subprocess
+
+    def too_slow(cmd, timeout):
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    cfg, args = _spice_project(tmp_path, monkeypatch, after_run=too_slow)
+    with pytest.raises(TsukueError, match="did not finish within 5 s"):
+        spice.run(args, cfg)
+    left = _left_in_runs(tmp_path)
+    assert any(name.endswith("/rc.log") for name in left)          # the log is kept, tidied
+    for name, text in left.items():
+        assert "taro" not in text and str(tmp_path) not in text, name
+    assert not [name for name in left if name.endswith(".raw")]
