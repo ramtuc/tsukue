@@ -18,6 +18,7 @@ from .. import TsukueError, runs
 
 _MEAS = re.compile(r"^(\w+):\s+.*?=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
 _FAILED = re.compile(r"^Measurement \"(\w+)\" FAIL'ed")
+_MEAS_DECL = re.compile(r"(?im)^\s*\.meas(?:ure)?\s+(?:(?:ac|dc|op|tran|tf|noise)\s+)?(\w+)")
 
 
 def register(sub) -> None:
@@ -56,8 +57,17 @@ def set_params(netlist: str, params: dict[str, str]) -> str:
     return netlist
 
 
-def parse_log(text: str) -> dict[str, float | None]:
-    """Read the .meas results of an LTspice .log ('name: EXPR=value ...')."""
+def meas_names(netlist: str) -> set[str]:
+    """The names that the netlist's .meas statements define (lower case)."""
+    return {name.lower() for name in _MEAS_DECL.findall(netlist)}
+
+
+def parse_log(text: str, names: set[str] | None = None) -> dict[str, float | None]:
+    """Read the .meas results of an LTspice .log ('name: EXPR=value ...').
+
+    With `names`, only those are read: other lines of the log can look the same
+    ('Warning: ... FROM=2 ...').
+    """
     out: dict[str, float | None] = {}
     for line in text.splitlines():
         line = line.strip()
@@ -66,7 +76,7 @@ def parse_log(text: str) -> dict[str, float | None]:
             out[failed.group(1)] = None
             continue
         m = _MEAS.match(line)
-        if m:
+        if m and (names is None or m.group(1).lower() in names):
             out[m.group(1)] = float(m.group(2))
     return out
 
@@ -96,6 +106,10 @@ def run(args, cfg) -> int:
         raise TsukueError(f"netlist not found: {cfg.show(netlist_path)}")
     exe = find_ltspice(spice["exe"])
     source = netlist_path.read_text(encoding="utf-8")
+    names = meas_names(source)
+    # Check the sweep names before anything is written, so a typo leaves no half-made run.
+    for params in cases(spice["sweep"]):
+        set_params(source, params)
     run_dir = runs.new_run(cfg.runs_dir, "spice")
     rows = []
     bad = False
@@ -112,7 +126,7 @@ def run(args, cfg) -> int:
         log = deck.with_suffix(".log")
         if not log.is_file():
             raise TsukueError(f"LTspice wrote no log for {label}")
-        measures = parse_log(read_log(log))
+        measures = parse_log(read_log(log), names)
         # A case with no result, or with a failed .meas, makes the whole command fail.
         bad = bad or not measures or any(v is None for v in measures.values())
         rows.append({"case": index, **params, **measures})

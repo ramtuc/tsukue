@@ -27,6 +27,14 @@ def test_meas_lines_are_read():
     assert values == {"vavg": pytest.approx(1.65033), "ripple": pytest.approx(0.0824667), "late": None}
 
 
+def test_only_declared_measurements_are_read():
+    deck = ".meas TRAN vavg AVG V(out) FROM 0.95 TO 1\n.measure tran Late AVG V(out) FROM 2 TO 3\n.MEAS ripple PP V(out)\n"
+    assert spice.meas_names(deck) == {"vavg", "late", "ripple"}
+    log = LOG + "Warning: .meas late: FROM=2 is past the end of the saved data (1); the measurement failed.\n"
+    assert "Warning" in spice.parse_log(log)                      # looks like a result line
+    assert set(spice.parse_log(log, spice.meas_names(deck))) == {"vavg", "ripple", "late"}
+
+
 def test_params_are_rewritten_and_must_exist():
     deck = ".param R1=10k\n.param C1=1u\nR1 a b {R1}\n"
     assert ".param C1=10u" in spice.set_params(deck, {"C1": "10u"})
