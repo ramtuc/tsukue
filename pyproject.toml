@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tsukue"
+version = "0.1.0"
+description = "One CLI for the chores on an embedded developer's desk: build, flash, serial test, scope, SPICE batch, photos, report."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "pyserial==3.5",
+    "pillow==13.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[project.scripts]
+tsukue = "tsukue.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tsukue = ["templates/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

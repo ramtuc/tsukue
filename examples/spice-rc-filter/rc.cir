@@ -1,0 +1,15 @@
+* PWM (3.3 V, 1 kHz, 50 %) through an RC low-pass filter
+* tsukue spice rewrites the .param lines for each case of [spice.sweep]
+
+.param R1=10k
+.param C1=1u
+
+V1 pwm 0 PULSE(0 3.3 0 100n 100n 500u 1m)
+R1 pwm out {R1}
+C1 out 0 {C1}
+
+* Simulate 1 s and measure over the last 50 ms, after the output has settled.
+.tran 0 1 0 10u
+.meas TRAN vavg AVG V(out) FROM 0.95 TO 1
+.meas TRAN ripple PP V(out) FROM 0.95 TO 1
+.end

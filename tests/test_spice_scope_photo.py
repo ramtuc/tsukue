@@ -1,0 +1,102 @@
+import json
+import re
+from importlib import resources
+
+import pytest
+from PIL import Image
+
+from tsukue import TsukueError
+from tsukue.backends import espidf
+from tsukue.commands import photo, spice
+from tsukue.scope_owon import parse_value
+
+LOG = """LTspice 26.2.1 for Windows
+Circuit: C:\\somewhere\\rc.cir
+.OP point found by inspection.
+
+vavg: AVG(V(out))=1.65033000316 FROM 0.95 TO 1
+ripple: PP(V(out))=0.0824667215347 FROM 0.95 TO 1
+Measurement "late" FAIL'ed
+
+Total elapsed time: 0.265 seconds.
+"""
+
+
+def test_meas_lines_are_read():
+    values = spice.parse_log(LOG)
+    assert values == {"vavg": pytest.approx(1.65033), "ripple": pytest.approx(0.0824667), "late": None}
+
+
+def test_params_are_rewritten_and_must_exist():
+    deck = ".param R1=10k\n.param C1=1u\nR1 a b {R1}\n"
+    assert ".param C1=10u" in spice.set_params(deck, {"C1": "10u"})
+    with pytest.raises(TsukueError, match="no line '.param L1"):
+        spice.set_params(deck, {"L1": "1m"})
+    assert spice.cases({"C1": ["1u", "10u"], "R1": ["1k", "10k"]})[3] == {"C1": "10u", "R1": "10k"}
+    assert spice.cases({}) == [{}]
+
+
+def test_scope_values_with_units():
+    assert parse_value("1.000KHz") == pytest.approx(1000.0)
+    assert parse_value("500.0us") == pytest.approx(500e-6)
+    assert parse_value("3.30V") == pytest.approx(3.3)
+    assert parse_value("50.0%") == pytest.approx(0.5)
+    assert parse_value("0.5") == 0.5
+    assert parse_value("?") is None
+
+
+def test_photo_loses_its_exif_and_shrinks(tmp_path):
+    src = tmp_path / "board.jpg"
+    img = Image.new("RGB", (3000, 2000), (10, 120, 60))
+    exif = Image.Exif()
+    exif[0x010F] = "PhoneMaker"                      # Make
+    exif[0x0112] = 6                                 # Orientation: turn 90 degrees
+    exif.get_ifd(0x8825)[1] = "N"                    # GPSLatitudeRef
+    exif.get_ifd(0x8825)[2] = (35.0, 40.0, 0.0)      # GPSLatitude
+    img.save(src, exif=exif)
+    before = photo.inspect(src)
+    assert before["gps"] and before["exif_tags"] >= 2 and not photo.is_clean(before)
+
+    dst = tmp_path / "clean" / "board.jpg"
+    photo.clean(src, dst, max_px=1600, quality=85)
+    after = photo.inspect(dst)
+    assert photo.is_clean(after)
+    assert after["size"] == (1067, 1600)             # turned upright, longest side 1600
+    assert photo.inspect(src) == before              # the input was not touched
+    with pytest.raises(TsukueError, match="refusing to overwrite"):
+        photo.clean(src, src, 1600, 85)
+
+
+def test_png_text_is_seen_and_removed(tmp_path):
+    from PIL.PngImagePlugin import PngInfo
+
+    src = tmp_path / "shot.png"
+    meta = PngInfo()
+    meta.add_text("Software", "SomeTool 1.0")
+    Image.new("RGB", (640, 480), "white").save(src, pnginfo=meta)
+    assert not photo.is_clean(photo.inspect(src))
+    dst = tmp_path / "out" / "shot.png"
+    photo.clean(src, dst, 1600, 85)
+    assert photo.is_clean(photo.inspect(dst)) and photo.inspect(dst)["size"] == (640, 480)
+
+
+def test_idf_arguments_and_quoting(tmp_path):
+    from tsukue.config import load_config
+
+    (tmp_path / "tsukue.toml").write_text('[project]\ndir = "fw"\ntarget = "esp32s3"\n', encoding="utf-8")
+    cfg = load_config(cwd=tmp_path)
+    args = espidf.idf_args(cfg, ["flash"], port=r"\\.\COM12")
+    assert args[:2] == ["-C", (tmp_path / "fw").as_posix()]
+    assert args[-5:] == ["-D", "IDF_TARGET=esp32s3", "-p", "//./COM12", "flash"]
+    assert espidf._ps_quote("E:/work/fw") == "E:/work/fw"
+    assert espidf._ps_quote("C:/my work/it's") == "'C:/my work/it''s'"
+
+
+def test_task_template_is_json_and_its_matcher_finds_gcc_errors():
+    text = (resources.files("tsukue") / "templates" / "tasks.json").read_text(encoding="utf-8")
+    tasks = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.MULTILINE))
+    build = next(t for t in tasks["tasks"] if t["group"]["kind"] == "build" and t["group"]["isDefault"])
+    assert build["command"] == "tsukue run"
+    pattern = re.compile(build["problemMatcher"]["pattern"]["regexp"])
+    m = pattern.match("E:/work/fw/main/app_main.c:42:5: error: 'x' undeclared (first use in this function)")
+    assert m and m.group(1).endswith("app_main.c") and (m.group(2), m.group(4)) == ("42", "error")

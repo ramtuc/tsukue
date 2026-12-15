@@ -1,0 +1,51 @@
+# Settings for trying tsukue with the examples in this repository.
+#   copy this file to tsukue.toml (tsukue.toml is in .gitignore)
+# Things only your PC knows go into tsukue.local.toml (also in .gitignore).
+
+[project]
+kind = "esp-idf"
+dir = "examples/esp-idf-selftest"
+target = "esp32s3"
+
+[board]
+# Not a COM number: the USB-serial chip of the board (`tsukue ports` shows what is plugged in).
+vid = 0x0403              # FTDI
+pid = 0x6015              # FT231X
+baud = 115200
+reset = "rts"
+
+[monitor]
+seconds = 10
+
+[test]
+timeout_s = 15        # give up after this many seconds
+settle_s = 1.0        # after the last expected line (or an error), keep reading this long
+expect = ["SELFTEST gpio PASS", "SELFTEST pwm PASS", "SELFTEST done"]
+fail = ["SELFTEST \\w+ FAIL", "Guru Meditation", "abort\\(\\) was called"]
+
+[scope]
+port = 5188
+# Uncomment after connecting the probe to the PWM pin (GPIO4 in the example):
+# [[scope.check]]
+# channel = 1
+# measure = "frequency"
+# min = 990.0
+# max = 1010.0
+
+[spice]
+netlist = "examples/spice-rc-filter/rc.cir"
+
+[spice.sweep]
+C1 = ["100n", "1u", "10u"]
+
+[photo]
+max_px = 1600
+quality = 85
+
+[redact]
+builtin = ["wifi", "email", "mac", "ipv6", "ipv4", "home-path", "hostname", "username"]
+
+[claude]
+model = ""
+max_log_lines = 200
+prompt = "入力は、マイコンのボードを自動でテストした結果と、シリアルのログの終わりの部分です。日本語で短く答えてください。(1) 何が起きたかを 2〜3 行で (2) 気になる点 (3) 次に確かめる事を 3 つまで。ログから言えない事は、推測だと分かるように書いてください。"

@@ -1,0 +1,45 @@
+from tsukue.redact import Redactor
+
+
+def make(**kw):
+    base = dict(hostname="DESK-PC01", username="taro", home=r"C:\Users\taro")
+    base.update(kw)
+    return Redactor(**base)
+
+
+def test_addresses_are_hidden():
+    r = make()
+    out = r.apply("sta ip: 192.168.10.23, mask: 255.255.255.0, gw: 192.168.10.1")
+    assert "192.168" not in out and out.count("<ip>") == 3
+    assert r.apply("mac 24:6f:28:aa:bb:cc ok") == "mac <mac> ok"
+    assert r.apply("addr fe80::1a2b:3c4d:5e6f:7a8b up") == "addr <ip> up"
+
+
+def test_times_and_versions_are_kept():
+    r = make()
+    assert r.apply("07:21:43.512 boot") == "07:21:43.512 boot"
+    assert r.apply("ESP-IDF v6.0.3") == "ESP-IDF v6.0.3"
+    assert r.apply("value 999.999.999.999") == "value 999.999.999.999"  # not an address
+
+
+def test_wifi_keys_lose_their_value():
+    r = make()
+    assert r.apply("wifi: connecting to ssid: home-ap-5g") == "wifi: connecting to ssid: <redacted>"
+    assert r.apply('PASSWORD="hunter2 x"') == "PASSWORD=<redacted>"
+
+
+def test_home_host_user_and_mail():
+    r = make()
+    assert r.apply(r"C:\Users\taro\esp\build\app.bin") == r"<home>\esp\build\app.bin"
+    assert r.apply("C:/Users/taro/esp") == "<home>/esp"
+    assert r.apply(r"D:\Users\hanako\x") == r"D:\Users\<user>\x"
+    assert r.apply("/home/hanako/work") == "/home/<user>/work"
+    assert r.apply("host desk-pc01 by taro <taro@example.com>") == "host <host> by <user> <<email>>"
+    assert r.apply("notary") == "notary"  # a user name inside another word is left alone
+
+
+def test_own_words_and_rule_selection():
+    r = make(words=["MySecretAP"])
+    assert r.apply("joined mysecretap") == "joined <redacted>"
+    only_mail = make(builtin=["email"])
+    assert only_mail.apply("a@b.cc 10.0.0.1") == "<email> 10.0.0.1"

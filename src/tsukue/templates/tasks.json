@@ -1,0 +1,54 @@
+{
+  // Written by "tsukue init".
+  // Ctrl+Shift+B runs the default build task: build -> flash -> monitor.
+  // "Tasks: Run Test Task" runs the default test task: flash, then PASS / FAIL.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "tsukue: run (build, flash, monitor)",
+      "type": "shell",
+      "command": "tsukue run",
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "panel": "dedicated", "clear": true },
+      "problemMatcher": {
+        "owner": "tsukue",
+        "fileLocation": ["autoDetect", "${workspaceFolder}"],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+):\\s+(warning|error|fatal error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    },
+    {
+      "label": "tsukue: test (flash, then PASS / FAIL)",
+      "type": "shell",
+      "command": "tsukue test --flash",
+      "group": { "kind": "test", "isDefault": true },
+      "presentation": { "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "tsukue: monitor",
+      "type": "shell",
+      "command": "tsukue monitor --reset",
+      "presentation": { "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "tsukue: report",
+      "type": "shell",
+      "command": "tsukue report",
+      "problemMatcher": []
+    },
+    {
+      "label": "tsukue: ports",
+      "type": "shell",
+      "command": "tsukue ports",
+      "problemMatcher": []
+    }
+  ]
+}

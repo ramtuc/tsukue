@@ -1,0 +1,22 @@
+menu "tsukue selftest"
+
+    config SELFTEST_PWM_GPIO
+        int "GPIO that outputs the 1 kHz PWM"
+        default 4
+        help
+            The pin to put the oscilloscope probe on. The program also counts
+            its own pulses on this pin, so nothing has to be wired for the test.
+
+    config SELFTEST_LOOP_GPIO
+        int "GPIO for the output / read-back test"
+        default 5
+
+    config SELFTEST_FORCE_FAIL
+        bool "Report the gpio test as FAIL (to see a failing run)"
+        default n
+
+    config SELFTEST_FORCE_PANIC
+        bool "Abort after the tests (to see a crashing run)"
+        default n
+
+endmenu

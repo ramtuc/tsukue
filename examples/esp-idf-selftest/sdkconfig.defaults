@@ -1,0 +1,2 @@
+# tsukue selftest: defaults for a plain ESP32-S3 board
+CONFIG_IDF_TARGET="esp32s3"

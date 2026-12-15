@@ -1,0 +1,31 @@
+# tsukue: results and machine-specific settings never go into the repository
+runs/
+tsukue.toml
+tsukue.local.toml
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+dist/
+
+# ESP-IDF build output
+build/
+build_*/
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+
+# LTspice output
+*.raw
+*.op.raw
+*.log
+*.db
+
+# editors / OS
+.vscode/*
+!.vscode/tasks.json
+Thumbs.db
+.DS_Store

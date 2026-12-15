@@ -1,0 +1,23 @@
+# tsukue -c examples/variants/panic.toml test --flash
+# Builds the selftest example with sdkconfig.panic into its own build folder,
+# to see what a failing run looks like.
+
+[project]
+kind = "esp-idf"
+dir = "../esp-idf-selftest"
+target = "esp32s3"
+build_dir = "build_panic"
+idf_args = ["-D", "SDKCONFIG={project}/build_panic/sdkconfig", "-D", "SDKCONFIG_DEFAULTS={project}/sdkconfig.panic"]
+
+[board]
+vid = 0x0403
+pid = 0x6015
+
+[test]
+timeout_s = 15        # give up after this many seconds
+settle_s = 1.0        # after the last expected line (or an error), keep reading this long
+expect = ["SELFTEST gpio PASS", "SELFTEST pwm PASS", "SELFTEST done"]
+fail = ["SELFTEST \\w+ FAIL", "Guru Meditation", "abort\\(\\) was called"]
+
+[runs]
+dir = "../../runs"
