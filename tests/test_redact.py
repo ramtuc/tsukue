@@ -43,3 +43,21 @@ def test_own_words_and_rule_selection():
     assert r.apply("joined mysecretap") == "joined <redacted>"
     only_mail = make(builtin=["email"])
     assert only_mail.apply("a@b.cc 10.0.0.1") == "<email> 10.0.0.1"
+
+
+def test_wifi_names_in_the_shapes_esp_idf_prints():
+    r = make()
+    # The Wi-Fi library itself, when the connection is made:
+    assert (r.apply("I (2012) wifi:connected with garage ap 5G, aid = 1, channel 6, BW20, bssid = 24:6f:28:aa:bb:cc")
+            == "I (2012) wifi:connected with <redacted>, aid = 1, channel 6, BW20, bssid = <mac>")
+    # The station example: a name with spaces, followed by the next key
+    assert r.apply("connected to ap SSID:garage ap 5G password:hunter2 x") == "connected to ap SSID:<redacted> password:<redacted>"
+    assert r.apply("Failed to connect to SSID:garage ap, password:hunter2") == "Failed to connect to SSID:<redacted>, password:<redacted>"
+    assert r.apply("softap SSID:my ap password:pw channel:6") == "softap SSID:<redacted> password:<redacted> channel:6"
+
+
+def test_redacting_twice_changes_nothing_more():
+    r = make()
+    once = r.apply("wifi:connected with garage ap, aid = 1\nconnecting to ssid: garage ap\nmac 24:6f:28:aa:bb:cc")
+    assert r.apply(once) == once
+    assert r.apply("bssid = 24:6f:28:aa:bb:cc") == "bssid = <mac>"   # "bssid" is not the key "ssid"

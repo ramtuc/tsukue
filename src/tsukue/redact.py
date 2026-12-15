@@ -25,8 +25,15 @@ _IPV6 = re.compile(
     r"|::(?:[0-9A-Fa-f]{1,4}:){1,6}[0-9A-Fa-f]{1,4}"
     r")(?![0-9A-Fa-f:])"
 )
-# "ssid: xxx", "password=xxx", "SSID:xxx" ... keep the key, hide the value.
-_WIFI = re.compile(r"(?i)\b(ssid|password|passwd|passphrase|psk)(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|\S+)")
+# "ssid: xxx", "password=xxx", "SSID:my ap password:xxx" ... keep the key, hide the value.
+# The value is a quoted string, or everything up to the next "key:" / "key=", a comma,
+# a semicolon or the end of the line (a network name may contain spaces).
+_WIFI = re.compile(
+    r"(?im)\b(ssid|password|passwd|passphrase|psk)(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|.+?)"
+    r"(?=\s+[A-Za-z_]\w*\s*[:=]|\s*[,;]|\s*$)"
+)
+# ESP-IDF's Wi-Fi library: "wifi:connected with <SSID>, aid = 1, channel 6, ..."
+_WIFI_CONNECTED = re.compile(r"(?i)(\bconnected with )(.+?)(, aid = )")
 # C:\Users\name, C:/Users/name, /c/Users/name, /Users/name, /home/name
 _USER_DIR = re.compile(r"(?i)((?:[A-Za-z]:|/[A-Za-z])?[\\/](?:Users|home)[\\/])([^\\/\s\"'<>:|]+)")
 
@@ -57,6 +64,7 @@ class Redactor:
             text = re.sub(re.escape(word), "<redacted>", text, flags=re.IGNORECASE)
         if "wifi" in self.builtin:
             text = _WIFI.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
+            text = _WIFI_CONNECTED.sub(lambda m: f"{m.group(1)}<redacted>{m.group(3)}", text)
         if "home-path" in self.builtin:
             if self.home:
                 for form in {self.home, self.home.replace("\\", "/")}:

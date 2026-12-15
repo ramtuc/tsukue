@@ -6,6 +6,7 @@ Every command ends by itself and reports through its exit code:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import TsukueError, __version__
@@ -49,3 +50,13 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("tsukue: interrupted", file=sys.stderr)
         return 130
+    except Exception as e:
+        # A bug or an environment nobody thought of. It says nothing about the thing
+        # that was being checked, so it must not look like a FAIL (1).
+        if os.environ.get("TSUKUE_DEBUG"):
+            raise
+        from .redact import Redactor
+
+        print(f"tsukue: error: unexpected {type(e).__name__}: {Redactor().apply(str(e))}"
+              " (set TSUKUE_DEBUG=1 to see the traceback)", file=sys.stderr)
+        return 2

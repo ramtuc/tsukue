@@ -108,3 +108,84 @@ def test_task_template_is_json_and_its_matcher_finds_gcc_errors():
     pattern = re.compile(build["problemMatcher"]["pattern"]["regexp"])
     m = pattern.match("E:/work/fw/main/app_main.c:42:5: error: 'x' undeclared (first use in this function)")
     assert m and m.group(1).endswith("app_main.c") and (m.group(2), m.group(4)) == ("42", "error")
+
+
+def test_ltspice_outputs_are_tidied(tmp_path):
+    from tsukue.config import load_config
+
+    (tmp_path / "tsukue.toml").write_text("[spice]\n", encoding="utf-8")
+    cfg = load_config(cwd=tmp_path)
+    case = tmp_path / "runs" / "x-spice" / "01_C1-1u"
+    case.mkdir(parents=True)
+    deck = case / "rc.cir"
+    deck.write_text("* deck\n", encoding="utf-8")
+    (case / "rc.log").write_text(
+        f"LTspice 26.2.1 for Windows\nCircuit: {deck}\n\nFiles loaded:\n{deck}\n\n"
+        "vavg: AVG(V(out))=1.65 FROM 0.95 TO 1\n", encoding="utf-8")
+    for name in ("rc.raw", "rc.op.raw"):
+        (case / name).write_bytes(f"Title: {deck}\n".encode("utf-16-le"))
+
+    text = spice.tidy_outputs(cfg, deck, keep_raw=False)
+    saved = (case / "rc.log").read_text(encoding="utf-8")
+    assert saved == text and str(tmp_path) not in saved
+    assert "Circuit: runs" in saved and spice.parse_log(saved) == {"vavg": pytest.approx(1.65)}
+    assert not (case / "rc.raw").exists() and not (case / "rc.op.raw").exists()
+
+    (case / "rc.raw").write_bytes(b"x")
+    spice.tidy_outputs(cfg, deck, keep_raw=True)
+    assert (case / "rc.raw").exists()
+
+
+def _photo_with_exif(path):
+    exif = Image.Exif()
+    exif[0x010F] = "PhoneMaker"
+    Image.new("RGB", (64, 48), (10, 120, 60)).save(path, exif=exif)
+
+
+def test_check_reports_what_it_could_not_look_into(tmp_path, capsys):
+    import argparse
+
+    Image.new("RGB", (64, 48), "white").save(tmp_path / "clean.png")
+    (tmp_path / "phone.heic").write_bytes(b"not looked into")
+    (tmp_path / "scan.tiff").write_bytes(b"not looked into")
+    (tmp_path / "broken.jpg").write_bytes(b"this is not a JPEG")
+    (tmp_path / "notes.txt").write_text("not an image", encoding="utf-8")
+    args = argparse.Namespace(paths=[str(tmp_path)], check=True, out=None, max_px=None)
+    assert photo.run(args, None) == 1                      # one clean image, but three unseen ones
+    out = capsys.readouterr().out
+    assert "ok    clean.png" in out and "1 clean, 0 with metadata, 3 not checked" in out
+    assert "SKIP   phone.heic" in out and "SKIP   scan.tiff" in out and "SKIP   broken.jpg" in out
+    assert "notes.txt" not in out
+
+
+def test_check_walks_subfolders(tmp_path, capsys):
+    import argparse
+
+    Image.new("RGB", (64, 48), "white").save(tmp_path / "top.png")
+    (tmp_path / "day2").mkdir()
+    _photo_with_exif(tmp_path / "day2" / "bench.jpg")
+    args = argparse.Namespace(paths=[str(tmp_path)], check=True, out=None, max_px=None)
+    assert photo.run(args, None) == 1
+    out = capsys.readouterr().out
+    assert "DIRTY  day2/bench.jpg" in out and "1 clean, 1 with metadata" in out and "not checked" not in out
+
+
+def test_cleaning_says_which_folders_it_left_alone(tmp_path, capsys):
+    import argparse
+
+    from tsukue.config import load_config
+
+    (tmp_path / "tsukue.toml").write_text("[photo]\n", encoding="utf-8")
+    cfg = load_config(cwd=tmp_path)
+    photos = tmp_path / "photos"
+    (photos / "day2").mkdir(parents=True)
+    _photo_with_exif(photos / "a.jpg")
+    _photo_with_exif(photos / "day2" / "b.jpg")
+    args = argparse.Namespace(paths=[str(photos)], check=False, out=None, max_px=None)
+    assert photo.run(args, cfg) == 1                       # a.jpg was cleaned, day2/ was not touched
+    out = capsys.readouterr().out
+    assert "SKIP   day2/" in out and "1 not processed" in out
+    assert photo.is_clean(photo.inspect(photos / "clean" / "a.jpg"))
+    (photos / "day2" / "b.jpg").unlink()
+    (photos / "day2").rmdir()
+    assert photo.run(args, cfg) == 0                       # its own output folder is not a "skip"

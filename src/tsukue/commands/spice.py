@@ -88,6 +88,23 @@ def read_log(path: Path) -> str:
     return data.decode("utf-8", "replace")
 
 
+def tidy_outputs(cfg, deck: Path, keep_raw: bool) -> str:
+    """Make what LTspice left next to `deck` safe to keep, and return the log text.
+
+    LTspice writes these files itself, with the full path of the netlist in them.
+    The .log is rewritten with relative paths and the usual redaction. The waveform
+    files (.raw, .op.raw) carry the path in a binary file, so they are removed
+    unless [spice] keep_raw is set.
+    """
+    log = deck.with_suffix(".log")
+    text = cfg.redactor().apply(cfg.shorten(read_log(log).replace("\r\n", "\n")))
+    log.write_text(text, encoding="utf-8", newline="\n")
+    if not keep_raw:
+        for extra in (deck.with_suffix(".raw"), deck.with_suffix(".op.raw")):
+            extra.unlink(missing_ok=True)
+    return text
+
+
 def cases(sweep: dict) -> list[dict[str, str]]:
     if not sweep:
         return [{}]
@@ -126,7 +143,7 @@ def run(args, cfg) -> int:
         log = deck.with_suffix(".log")
         if not log.is_file():
             raise TsukueError(f"LTspice wrote no log for {label}")
-        measures = parse_log(read_log(log), names)
+        measures = parse_log(tidy_outputs(cfg, deck, spice["keep_raw"]), names)
         # A case with no result, or with a failed .meas, makes the whole command fail.
         bad = bad or not measures or any(v is None for v in measures.values())
         rows.append({"case": index, **params, **measures})
@@ -139,5 +156,7 @@ def run(args, cfg) -> int:
         writer.writeheader()
         writer.writerows(rows)
     runs.write_json(run_dir / "spice.json", {"netlist": netlist_path.name, "columns": columns, "rows": rows})
+    if spice["keep_raw"]:
+        print("tsukue: note: the kept .raw files carry the full path of this PC in their header")
     print(f"tsukue: {len(rows)} cases -> {cfg.show(run_dir / 'spice.csv')}")
     return 1 if bad else 0

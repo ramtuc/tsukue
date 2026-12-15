@@ -1,6 +1,6 @@
 # tsukue: results and machine-specific settings never go into the repository
 runs/
-tsukue.toml
+/tsukue.toml
 tsukue.local.toml
 
 # Python

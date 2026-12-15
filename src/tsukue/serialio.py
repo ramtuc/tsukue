@@ -19,8 +19,9 @@ def open_port(device: str, baud: int):
     ser.port = device
     ser.baudrate = baud
     ser.timeout = 0.05
-    # Lower DTR and RTS before opening. With the defaults (both asserted), a board
-    # with an auto-reset circuit is reset, or held in its bootloader, just by opening.
+    # Lower DTR and RTS before opening. With the defaults (both asserted), opening
+    # the port can reset a board or hold it in reset, depending on how its DTR / RTS
+    # lines are wired to EN and GPIO0.
     ser.dtr = False
     ser.rts = False
     try:

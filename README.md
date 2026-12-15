@@ -29,7 +29,7 @@
 | `tsukue test` | ボードをリセットしてログを読み、合否を出す |
 | `tsukue scope` | オシロの `idn`（機種名）、`measure`（測定値）、`wave`（波形）、`send`（生のコマンド） |
 | `tsukue spice` | LTspice のネットリストを、`[spice.sweep]` の組み合わせごとにバッチで回す |
-| `tsukue photo` | 写真の EXIF を消して縮める。`--check` は、残っていたら終了コード 1 |
+| `tsukue photo` | 写真（JPEG・PNG・WebP）の EXIF を消して縮める。`--check` は下のフォルダまで調べ、残っていたら終了コード 1 |
 | `tsukue report` | 最新のテスト・LTspice・オシロの結果を `report.html` と `report.md` にする |
 | `tsukue ask` | 伏せた要約を `claude -p` に渡し、答えを保存する。`--dry-run` で送る文を見られる |
 | `tsukue init` | `tsukue.toml` と `.vscode/tasks.json` の雛形を書き出す |
@@ -40,7 +40,7 @@
 | --- | --- |
 | 0 | 終わった・合格 |
 | 1 | 不合格（調べた物に問題がある） |
-| 2 | 使い方か環境の誤り（設定が無い、ボードが見つからない、など） |
+| 2 | 使い方か環境の誤り（設定が無い、ボードが見つからない、など）。予想していないエラーも 2 |
 
 ## 確かめた環境
 
@@ -155,7 +155,7 @@ tsukue -c examples/variants/panic.toml test --flash
 
 | 規則 | 伏せる物 | 置き換え |
 | --- | --- | --- |
-| `wifi` | `ssid: xxx`、`password=xxx` などの値 | `<redacted>` |
+| `wifi` | `ssid: xxx`、`password=xxx` などの値、ESP-IDF の `connected with xxx, aid =` の名前 | `<redacted>` |
 | `ipv4` / `ipv6` | IP アドレス | `<ip>` |
 | `mac` | MAC アドレス | `<mac>` |
 | `email` | メールアドレス | `<email>` |
@@ -163,11 +163,13 @@ tsukue -c examples/variants/panic.toml test --flash
 | `hostname` / `username` | PC の名前、ログインの名前 | `<host>`、`<user>` |
 | `words` | `[redact] words` に書いた語 | `<redacted>` |
 
+**上の形に当てはまらない文字は残ります。** 自分の SSID のように決まった語は、`tsukue.local.toml` の `[redact] words` に書いておくと、どんな形で出ても伏せます。
+
 ## つなぐ先ごとの注意
 
 ### ESP-IDF
 
-- `idf.py` が PATH にあればそれを、無ければ `eim run "idf.py ..."` を呼びます
+- Windows では、環境変数 `IDF_PATH` があれば（ESP-IDF の端末の中なら）その `idf.py` を、無ければ `eim run "idf.py ..."` を呼びます。ほかの OS では、PATH の `idf.py` を呼びます
 - Git Bash から呼んでも動くように、子プロセスの環境変数から `MSYSTEM` を外しています（`idf.py` は `MSYSTEM` があると動きません）
 - `eim run` は `idf.py` が失敗しても 0 を返すので、`idf.py` の終了コードを別に受け取っています
 - ビルドの出力に出るフルパスは、`tsukue.toml` のあるフォルダからの相対パスに直して出します。エディタは、そのフォルダを開いていればファイルを開けます
@@ -183,6 +185,12 @@ tsukue -c examples/variants/panic.toml test --flash
 - ネットリスト（`.cir`、`.net`）を `LTspice.exe -b` で回します
 - 変える値は、ネットリストに `.param C1=1u` の形で書いておきます。`[spice.sweep]` の名前と同じ行を書き換えます
 - 結果は `.meas` で取ります。`.log` の `名前: 式=値` の行を読みます
+- LTspice が書く `.log` にはフルパスが入るので、相対パスに直し、伏せてから書き直します。波形のファイル（`.raw`、`.op.raw`）にもフルパスが入るので、既定では残しません。残すときは `[spice] keep_raw = true` にします（中のパスはそのままです）
+
+### 写真
+
+- 扱うのは JPEG・PNG・WebP です。HEIC や TIFF などの画像は `SKIP` と表示し、終了コードを 1 にします。見ていない物を「残っていない」とは言いません
+- `--check` は、フォルダの下のフォルダまで調べます。消すほう（`--check` なし）は、渡したフォルダの直下だけを扱い、下のフォルダは `SKIP` と表示します
 
 ### Claude
 

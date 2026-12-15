@@ -1,0 +1,52 @@
+# tsukue.toml - what tsukue needs to know about this project.
+# Things only this PC knows (serial numbers, words to hide, tool locations) go into
+# tsukue.local.toml next to this file; keep that one out of git.
+
+[project]
+kind = "esp-idf"          # the build system of the project
+dir = "."                 # folder with the top CMakeLists.txt, relative to this file
+target = "esp32s3"        # passed to idf.py as IDF_TARGET ("" = leave it to the project)
+
+[board]
+# Do not write a COM number here: it changes. Describe the USB-serial chip instead.
+# `tsukue ports` lists what is plugged in.
+vid = 0x0403              # FTDI
+pid = 0x6015              # FT231X
+baud = 115200
+reset = "rts"             # "rts": pulse RTS to reset the board, "none": do not reset
+
+[monitor]
+seconds = 10              # `tsukue monitor` / `tsukue run` stop by themselves after this
+
+[test]
+timeout_s = 15        # give up after this many seconds
+settle_s = 1.0        # after the last expected line (or an error), keep reading this long
+# PASS when every expect pattern was seen and no fail pattern was seen (regular expressions).
+expect = ["Returned from app_main|main_task: Calling app_main"]
+fail = ["Guru Meditation", "abort\\(\\) was called", "Backtrace:"]
+
+# [scope]                 # OWON VDS series through its PC software (SCPI over TCP)
+# port = 5188
+# [[scope.check]]         # `tsukue test` also checks these values
+# channel = 1
+# measure = "frequency"
+# min = 990.0
+# max = 1010.0
+
+# [spice]
+# netlist = "sim/filter.cir"
+# [spice.sweep]           # every combination is run; names must match `.param NAME=...` lines
+# C1 = ["100n", "1u", "10u"]
+
+[photo]
+max_px = 1600             # longest side after `tsukue photo`
+quality = 85
+
+[redact]
+# Hidden in every saved log, report and anything handed to Claude.
+builtin = ["wifi", "email", "mac", "ipv6", "ipv4", "home-path", "hostname", "username"]
+# words = ["my-ssid"]     # put real ones into tsukue.local.toml
+
+[claude]
+model = ""                # "" = the default of the claude command
+max_log_lines = 200

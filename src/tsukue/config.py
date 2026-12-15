@@ -24,7 +24,7 @@ DEFAULTS: dict = {
     "monitor": {"seconds": 10},
     "test": {"timeout_s": 15, "settle_s": 1.0, "expect": [], "fail": []},
     "scope": {"driver": "owon-vds", "host": "127.0.0.1", "port": 5188, "timeout_s": 5, "check": []},
-    "spice": {"exe": "", "netlist": "", "sweep": {}},
+    "spice": {"exe": "", "netlist": "", "sweep": {}, "keep_raw": False},
     "photo": {"max_px": 1600, "quality": 85},
     "redact": {"builtin": list(BUILTIN), "words": []},
     "claude": {"model": "", "max_log_lines": 200, "timeout_s": 180},
@@ -106,7 +106,10 @@ class Config:
 
     def redactor(self) -> Redactor:
         r = self.data["redact"]
-        return Redactor(builtin=r["builtin"], words=r["words"])
+        try:
+            return Redactor(builtin=r["builtin"], words=r["words"])
+        except ValueError as e:
+            raise TsukueError(f"[redact] builtin: {e}") from None
 
 
 def load_config(explicit: str | None = None, cwd: Path | None = None) -> Config:

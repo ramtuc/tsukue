@@ -2,6 +2,10 @@
 
 The input files are never changed. After writing each output file, it is opened
 again to make sure nothing is left in it.
+
+Handled: JPEG, PNG, WebP. Other image files (HEIC, TIFF, ...) and, when cleaning,
+subfolders are listed as SKIP and make the exit code 1: the command never says
+"all clean" about something it did not look at.
 """
 from __future__ import annotations
 
@@ -10,15 +14,18 @@ from pathlib import Path
 from .. import TsukueError
 
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+# Image files this command does not look into. They are reported, never passed over.
+OTHER_IMAGES = {".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".dng", ".jxl"}
 GPS_IFD = 0x8825
 
 
 def register(sub) -> None:
     p = sub.add_parser("photo", help="strip EXIF (location etc.) from photos and shrink them")
-    p.add_argument("paths", nargs="+", help="image files or folders")
+    p.add_argument("paths", nargs="+", help="image files (.jpg .png .webp) or folders")
     p.add_argument("--out", help="output folder (default: a 'clean' folder next to each input)")
     p.add_argument("--check", action="store_true",
-                   help="change nothing; exit 1 if any image still carries EXIF, GPS or XMP")
+                   help="change nothing; look into the folders and everything below them; exit 1 if an "
+                        "image still carries EXIF, GPS or XMP, or if an image could not be checked")
     p.add_argument("--max-px", type=int, default=None, help="longest side after shrinking (default: [photo] max_px)")
     p.set_defaults(func=run)
 
@@ -85,43 +92,76 @@ def clean(src: Path, dst: Path, max_px: int, quality: int) -> None:
         raise TsukueError(f"{dst.name} still carries metadata: {describe(after)}")
 
 
-def collect(paths: list[str]) -> list[Path]:
-    files: list[Path] = []
+def collect(paths: list[str], recursive: bool, out: str | None = None) -> tuple[list[tuple[Path, str]], list[str]]:
+    """Return (files to handle, each with the name to show) and (what was left out, with the reason).
+
+    Nothing is passed over in silence: an image of a kind this command cannot look
+    into, and a subfolder that is not walked, both end up in the second list.
+    """
+    files: list[tuple[Path, str]] = []
+    skipped: list[str] = []
     for text in paths:
         p = Path(text)
         if p.is_dir():
-            files += sorted(f for f in p.iterdir() if f.is_file() and f.suffix.lower() in EXTENSIONS)
+            out_dir = (Path(out) if out else p / "clean").resolve()
+            entries = sorted(p.rglob("*")) if recursive else sorted(p.iterdir())
+            for f in entries:
+                shown = f.relative_to(p).as_posix()
+                if f.is_dir():
+                    if not recursive and f.resolve() != out_dir:
+                        skipped.append(f"{shown}/  (folder: not processed, pass it as its own argument)")
+                elif f.suffix.lower() in EXTENSIONS:
+                    files.append((f, shown))
+                elif f.suffix.lower() in OTHER_IMAGES:
+                    skipped.append(f"{shown}  ({f.suffix.lower()} files cannot be read by this command)")
         elif p.is_file():
             if p.suffix.lower() not in EXTENSIONS:
-                raise TsukueError(f"not a supported image: {p.name}")
-            files.append(p)
+                raise TsukueError(f"not a supported image: {p.name} (supported: {', '.join(sorted(EXTENSIONS))})")
+            files.append((p, p.name))
         else:
             raise TsukueError(f"not found: {text}")
-    if not files:
+    if not files and not skipped:
         raise TsukueError("no images found")
-    return files
+    return files, skipped
 
 
 def run(args, cfg) -> int:
-    files = collect(args.paths)
+    files, skipped = collect(args.paths, recursive=args.check, out=args.out)
     if args.check:
-        dirty = 0
-        for f in files:
-            report = inspect(f)
+        clean_count = dirty = 0
+        for f, shown in files:
+            try:
+                report = inspect(f)
+            except OSError as e:  # includes PIL.UnidentifiedImageError: a broken or mislabelled file
+                skipped.append(f"{shown}  (cannot be read: {type(e).__name__})")
+                continue
             ok = is_clean(report)
+            clean_count += 1 if ok else 0
             dirty += 0 if ok else 1
-            print(f"{'ok  ' if ok else 'DIRTY'}  {f.name}  {describe(report)}")
-        print(f"\n{len(files) - dirty} clean, {dirty} with metadata")
-        return 1 if dirty else 0
+            print(f"{'ok  ' if ok else 'DIRTY'}  {shown}  {describe(report)}")
+        for line in skipped:
+            print(f"SKIP   {line}")
+        print(f"\n{clean_count} clean, {dirty} with metadata"
+              + (f", {len(skipped)} not checked" if skipped else ""))
+        # "Not checked" is not "clean": the command only says 0 when it saw everything.
+        return 1 if dirty or skipped else 0
     max_px = args.max_px or cfg["photo"]["max_px"]
     quality = cfg["photo"]["quality"]
-    for f in files:
+    for f, shown in files:
         out_dir = Path(args.out) if args.out else f.parent / "clean"
         dst = out_dir / f.name
-        before = inspect(f)
+        try:
+            before = inspect(f)
+        except OSError as e:
+            skipped.append(f"{shown}  (cannot be read: {type(e).__name__})")
+            continue
         clean(f, dst, max_px, quality)
         after = inspect(dst)
         print(f"{f.name}: {describe(before)}  ({f.stat().st_size // 1024} kB)")
         print(f"  -> {dst.as_posix() if args.out else 'clean/' + dst.name}: {describe(after)}"
               f"  ({dst.stat().st_size // 1024} kB)")
-    return 0
+    for line in skipped:
+        print(f"SKIP   {line}")
+    if skipped:
+        print(f"\n{len(skipped)} not processed")
+    return 1 if skipped else 0
