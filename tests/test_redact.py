@@ -61,3 +61,13 @@ def test_redacting_twice_changes_nothing_more():
     once = r.apply("wifi:connected with garage ap, aid = 1\nconnecting to ssid: garage ap\nmac 24:6f:28:aa:bb:cc")
     assert r.apply(once) == once
     assert r.apply("bssid = 24:6f:28:aa:bb:cc") == "bssid = <mac>"   # "bssid" is not the key "ssid"
+
+
+def test_user_folder_name_with_spaces():
+    r = make()                                             # someone else's PC, not the home of this one
+    assert r.apply(r"* C:\Users\Hanako Suzuki\Documents\rc.asc") == r"* C:\Users\<user>\Documents\rc.asc"
+    assert r.apply("C:/Users/Hanako Suzuki/lib/x.dio") == "C:/Users/<user>/lib/x.dio"
+    # No separator after the name: it ends at the space, the rest of the line is kept.
+    assert r.apply(r"home is C:\Users\hanako and it works") == r"home is C:\Users\<user> and it works"
+    assert r.apply("-I/home/hanako -I/opt/x") == "-I/home/<user> -I/opt/x"
+    assert r.apply(r"C:\Users\hanako -> D:\work\x") == r"C:\Users\<user> -> D:\work\x"

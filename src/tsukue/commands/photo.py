@@ -18,7 +18,10 @@ EXTENSIONS = JPEG_EXTENSIONS | {".png", ".webp"}
 # Image files this command does not look into. They are reported, never passed over.
 OTHER_IMAGES = {".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".jxl",
                 # camera RAW files
-                ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2"}
+                ".dng", ".cr2", ".cr3", ".nef", ".nrw", ".arw", ".raf", ".orf", ".rw2",
+                ".srw", ".pef", ".3fr", ".x3f", ".raw",
+                # videos: a phone writes the location into them too
+                ".mp4", ".mov"}
 GPS_IFD = 0x8825
 
 

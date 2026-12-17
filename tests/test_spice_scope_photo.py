@@ -222,8 +222,7 @@ def _spice_project(tmp_path, monkeypatch, after_run):
         '[spice]\nnetlist = "rc.net"\n[spice.sweep]\nC1 = ["1u"]\n', encoding="utf-8")
     (tmp_path / "rc.net").write_text(EXPORTED, encoding="utf-8")
 
-    def fake_ltspice(cmd, cwd, timeout, check):
-        deck = cwd / cmd[2]
+    def fake_ltspice(exe, deck, timeout):
         assert "C:\\Users\\taro\\AppData" in deck.read_text(encoding="utf-8")   # LTspice needs the real path
         deck.with_suffix(".log").write_text(
             f"LTspice 26.2.1 for Windows\nCircuit: {deck}\n\nFiles loaded:\n{deck}\n"
@@ -231,10 +230,10 @@ def _spice_project(tmp_path, monkeypatch, after_run):
             "vavg: AVG(V(out))=1.65 FROM 0.95 TO 1\n", encoding="utf-8")
         for name in (".raw", ".op.raw"):
             deck.with_suffix(name).write_bytes(f"Title: * {deck}\n".encode("utf-16-le"))
-        after_run(cmd, timeout)
+        after_run(deck)
 
     monkeypatch.setattr(spice, "find_ltspice", lambda configured="": tmp_path / "LTspice.exe")
-    monkeypatch.setattr(spice.subprocess, "run", fake_ltspice)
+    monkeypatch.setattr(spice, "run_ltspice", fake_ltspice)
     # The same made-up PC on every machine that runs this test.
     monkeypatch.setattr(Config, "redactor", lambda self: Redactor(
         hostname="DESK-PC01", username="taro", home="C:\\Users\\taro"))
@@ -253,7 +252,7 @@ def _left_in_runs(tmp_path):
 
 
 def test_exported_netlist_leaves_no_user_path_in_runs(tmp_path, monkeypatch, capsys):
-    cfg, args = _spice_project(tmp_path, monkeypatch, after_run=lambda cmd, timeout: None)
+    cfg, args = _spice_project(tmp_path, monkeypatch, after_run=lambda deck: None)
     assert spice.run(args, cfg) == 0
     assert "vavg=1.65" in capsys.readouterr().out
     left = _left_in_runs(tmp_path)
@@ -265,10 +264,8 @@ def test_exported_netlist_leaves_no_user_path_in_runs(tmp_path, monkeypatch, cap
 
 
 def test_timeout_leaves_nothing_untidied(tmp_path, monkeypatch):
-    import subprocess
-
-    def too_slow(cmd, timeout):
-        raise subprocess.TimeoutExpired(cmd, timeout)
+    def too_slow(deck):
+        raise TsukueError("LTspice did not finish within 5 s (01_C1-1u)")
 
     cfg, args = _spice_project(tmp_path, monkeypatch, after_run=too_slow)
     with pytest.raises(TsukueError, match="did not finish within 5 s"):
@@ -322,3 +319,74 @@ def test_other_jpeg_names_and_camera_raw_are_not_passed_over(tmp_path, capsys):
     photo.clean(tmp_path / "phone.jfif", tmp_path / "clean" / "phone.jfif", max_px=1600, quality=85)
     with Image.open(tmp_path / "clean" / "phone.jfif") as img:
         assert img.format == "JPEG"
+
+
+def test_every_text_file_of_a_case_is_tidied(tmp_path, monkeypatch, capsys):
+    def savebias(deck):                                    # what ".savebias bias.txt" leaves
+        (deck.parent / "bias.txt").write_text(f"* .SAVEBIAS from circuit: {deck}\n.nodeset V(out)=0\n", encoding="utf-8")
+        (deck.parent / "rc.db").write_bytes(b"\x00\xff binary")
+
+    cfg, args = _spice_project(tmp_path, monkeypatch, after_run=savebias)
+    assert spice.run(args, cfg) == 0
+    left = _left_in_runs(tmp_path)
+    assert any(name.endswith("/bias.txt") and ".nodeset V(out)=0" in text for name, text in left.items())
+    assert not [name for name, text in left.items() if str(tmp_path) in text or "taro" in text]
+    (db,) = (tmp_path / "runs").rglob("rc.db")
+    assert db.read_bytes() == b"\x00\xff binary"            # a binary file is left as it is
+    assert "could not tidy" not in capsys.readouterr().err
+
+
+def test_one_file_that_cannot_be_written_does_not_keep_the_others(tmp_path, monkeypatch, capsys):
+    real = type(tmp_path).write_text
+
+    def locked_log(self, *a, **kw):
+        if self.suffix == ".log" and "runs" in self.parts and self.exists():
+            raise PermissionError("open in another program")
+        return real(self, *a, **kw)
+
+    cfg, args = _spice_project(tmp_path, monkeypatch, after_run=lambda deck: monkeypatch.setattr(type(tmp_path), "write_text", locked_log))
+    spice.run(args, cfg)
+    assert "could not tidy" in capsys.readouterr().err
+    left = _left_in_runs(tmp_path)
+    assert not [name for name in left if name.endswith(".raw")]      # removed although the .log failed
+    assert "taro" not in next(text for name, text in left.items() if name.endswith("/rc.net"))
+
+
+def test_run_ltspice_ends_the_process_on_timeout_and_ctrl_c(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import time
+
+    started = []
+    real = subprocess.Popen
+
+    def sleeper(cmd, cwd):                                 # a process that does not end by itself
+        started.append(real([sys.executable, "-c", "import time; time.sleep(60)"], cwd=cwd))
+        return started[-1]
+
+    monkeypatch.setattr(spice.subprocess, "Popen", sleeper)
+    t0 = time.monotonic()
+    with pytest.raises(TsukueError, match="did not finish within 0.2 s"):
+        spice.run_ltspice(tmp_path / "LTspice.exe", tmp_path / "rc.net", 0.2)
+
+    def ctrl_c(seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(spice.time, "sleep", ctrl_c)
+    with pytest.raises(KeyboardInterrupt):
+        spice.run_ltspice(tmp_path / "LTspice.exe", tmp_path / "rc.net", 60)
+    assert time.monotonic() - t0 < 10 and len(started) == 2
+    assert all(p.poll() is not None for p in started)      # ended before the call came back
+
+
+def test_more_raw_kinds_and_videos_are_listed(tmp_path, capsys):
+    import argparse
+
+    Image.new("RGB", (64, 48), "white").save(tmp_path / "clean.png")
+    names = ["a.NRW", "b.srw", "c.pef", "d.3fr", "e.x3f", "f.raw", "g.MP4", "h.mov"]
+    for name in names:
+        (tmp_path / name).write_bytes(b"not looked into")
+    args = argparse.Namespace(paths=[str(tmp_path)], check=True, out=None, max_px=None)
+    assert photo.run(args, None) == 1
+    out = capsys.readouterr().out
+    assert all(f"SKIP   {name}" in out for name in names) and "1 clean, 0 with metadata, 8 not checked" in out

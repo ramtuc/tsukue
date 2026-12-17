@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .. import TsukueError, runs
@@ -20,6 +21,9 @@ from .. import TsukueError, runs
 _MEAS = re.compile(r"^(\w+):\s+.*?=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)")
 _FAILED = re.compile(r"^Measurement \"(\w+)\" FAIL'ed")
 _MEAS_DECL = re.compile(r"(?im)^\s*\.meas(?:ure)?\s+(?:(?:ac|dc|op|tran|tf|noise)\s+)?(\w+)")
+
+
+NO_PATH_INSIDE = {".db", ".wav"}  # binary files LTspice writes, without any path in them
 
 
 def register(sub) -> None:
@@ -89,31 +93,47 @@ def read_log(path: Path) -> str:
     return data.decode("utf-8", "replace")
 
 
+def run_ltspice(exe: Path, deck: Path, timeout: float) -> None:
+    """Run one case. LTspice has ended when this returns or raises (timeout, Ctrl+C)."""
+    end = time.monotonic() + timeout
+    proc = subprocess.Popen([str(exe), "-b", deck.name], cwd=deck.parent)
+    try:
+        while proc.poll() is None:
+            if time.monotonic() > end:
+                raise TsukueError(f"LTspice did not finish within {timeout:g} s ({deck.parent.name})")
+            time.sleep(0.05)  # short waits: on Windows, Ctrl+C does not interrupt one long wait
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()  # its files are closed only after it has ended
+
+
 def tidy_outputs(cfg, deck: Path, keep_raw: bool) -> str | None:
     """Make the files of one case safe to keep. Returns the log text, or None if there is no log.
 
-    Called after LTspice has ended, however it ended (also after a timeout).
+    Called after LTspice has ended, however it ended (also after a timeout or Ctrl+C).
 
     - The copy of the netlist: one exported from a schematic names the schematic
       and the library files by their full path. LTspice needed those to run; the
       copy that stays in runs/ is rewritten with relative paths and the usual redaction.
-    - The .log, which LTspice writes with the full path of the netlist: the same.
+    - The .log and every other text file (the one of .savebias, for example), which
+      LTspice writes with the full path of the netlist: the same.
     - The waveform files (.raw, .op.raw) carry the path in a binary header, so they
       are removed unless [spice] keep_raw is set.
     """
     redactor = cfg.redactor()
     texts: dict[Path, str] = {}
-    for f in (deck, deck.with_suffix(".log")):
-        if f.is_file():
-            texts[f] = redactor.apply(cfg.shorten(read_log(f).replace("\r\n", "\n")))
-            f.write_text(texts[f], encoding="utf-8", newline="\n")
-    if not keep_raw:
-        for raw in sorted(deck.parent.glob("*.raw")):
-            try:
-                raw.unlink()
-            except OSError as e:  # still open somewhere: say so, a full path is in it
-                print(f"tsukue: warning: could not remove {cfg.show(raw)} ({type(e).__name__}); "
-                      "it carries the full path of this PC", file=sys.stderr)
+    for f in sorted(deck.parent.iterdir()):
+        try:  # file by file: one that cannot be written must not keep the others as they are
+            if f.suffix.lower() == ".raw":
+                if not keep_raw:
+                    f.unlink()
+            elif f.is_file() and f.suffix.lower() not in NO_PATH_INSIDE:
+                texts[f] = redactor.apply(cfg.shorten(read_log(f).replace("\r\n", "\n")))
+                f.write_text(texts[f], encoding="utf-8", newline="\n")
+        except OSError as e:
+            print(f"tsukue: warning: could not tidy {cfg.show(f)} ({type(e).__name__}); "
+                  "it may carry the full path of this PC", file=sys.stderr)
     return texts.get(deck.with_suffix(".log"))
 
 
@@ -150,11 +170,9 @@ def run(args, cfg) -> int:
         deck.write_text(set_params(source, params), encoding="utf-8", newline="\n")
         log_text = None
         try:
-            subprocess.run([str(exe), "-b", deck.name], cwd=case_dir, timeout=args.timeout, check=False)
-        except subprocess.TimeoutExpired:
-            raise TsukueError(f"LTspice did not finish within {args.timeout:g} s ({label})") from None
+            run_ltspice(exe, deck, args.timeout)
         finally:
-            # Whatever happened (timeout, Ctrl+C): nothing with a full path stays in runs/.
+            # Also after a timeout or Ctrl+C: what stays in runs/ is tidied.
             log_text = tidy_outputs(cfg, deck, spice["keep_raw"])
         if log_text is None:
             raise TsukueError(f"LTspice wrote no log for {label}")
