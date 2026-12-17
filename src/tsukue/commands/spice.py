@@ -23,9 +23,6 @@ _FAILED = re.compile(r"^Measurement \"(\w+)\" FAIL'ed")
 _MEAS_DECL = re.compile(r"(?im)^\s*\.meas(?:ure)?\s+(?:(?:ac|dc|op|tran|tf|noise)\s+)?(\w+)")
 
 
-NO_PATH_INSIDE = {".db", ".wav"}  # binary files LTspice writes, without any path in them
-
-
 def register(sub) -> None:
     p = sub.add_parser("spice", help="run an LTspice netlist in batch for every case of [spice.sweep]")
     p.add_argument("--netlist", help="netlist file (default: [spice] netlist)")
@@ -93,6 +90,16 @@ def read_log(path: Path) -> str:
     return data.decode("utf-8", "replace")
 
 
+def is_binary(data: bytes) -> bool:
+    """True for the binary files LTspice writes (.db, .wav, the state file of .savestate).
+
+    Told by the content: the name of a state file is free. There is no path in them,
+    and writing them back as text would break them.
+    """
+    utf16 = data[:2] == b"\xff\xfe" or data[1:2] == b"\x00"  # older LTspice wrote text as UTF-16
+    return not utf16 and (b"\x00" in data or b"<Binary File>" in data[:20])
+
+
 def run_ltspice(exe: Path, deck: Path, timeout: float) -> None:
     """Run one case. LTspice has ended when this returns or raises (timeout, Ctrl+C)."""
     end = time.monotonic() + timeout
@@ -117,7 +124,8 @@ def tidy_outputs(cfg, deck: Path, keep_raw: bool) -> str | None:
       and the library files by their full path. LTspice needed those to run; the
       copy that stays in runs/ is rewritten with relative paths and the usual redaction.
     - The .log and every other text file (the one of .savebias, for example), which
-      LTspice writes with the full path of the netlist: the same.
+      LTspice writes with the full path of the netlist: the same. Binary files are
+      left as they are.
     - The waveform files (.raw, .op.raw) carry the path in a binary header, so they
       are removed unless [spice] keep_raw is set.
     """
@@ -128,7 +136,7 @@ def tidy_outputs(cfg, deck: Path, keep_raw: bool) -> str | None:
             if f.suffix.lower() == ".raw":
                 if not keep_raw:
                     f.unlink()
-            elif f.is_file() and f.suffix.lower() not in NO_PATH_INSIDE:
+            elif f.is_file() and not is_binary(f.read_bytes()):
                 texts[f] = redactor.apply(cfg.shorten(read_log(f).replace("\r\n", "\n")))
                 f.write_text(texts[f], encoding="utf-8", newline="\n")
         except OSError as e:

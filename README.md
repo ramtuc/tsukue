@@ -52,7 +52,7 @@
 | ESP-IDF | v6.0.3（ESP-IDF Installation Manager `eim` 0.17.1 経由） |
 | ボード | ESP32-S3（USB シリアルは FT231X） |
 | LTspice | 26.2.1 |
-| オシロ | OWON VDS3102（PC ソフト VDS_S2 2.0.13） |
+| オシロ | OWON VDS3102L（PC ソフト VDS_S2 2.0.13） |
 | Claude Code | 2.1.347 |
 
 ほかの OS では確かめていません。

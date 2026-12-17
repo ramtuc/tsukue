@@ -70,4 +70,6 @@ def test_user_folder_name_with_spaces():
     # No separator after the name: it ends at the space, the rest of the line is kept.
     assert r.apply(r"home is C:\Users\hanako and it works") == r"home is C:\Users\<user> and it works"
     assert r.apply("-I/home/hanako -I/opt/x") == "-I/home/<user> -I/opt/x"
+    # Spaces belong to a name only below a drive: the rest of this line is not a name.
+    assert r.apply("GET /api/users/42 HTTP/1.1") == "GET /api/users/<user> HTTP/1.1"
     assert r.apply(r"C:\Users\hanako -> D:\work\x") == r"C:\Users\<user> -> D:\work\x"

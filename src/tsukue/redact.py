@@ -37,8 +37,9 @@ _WIFI_CONNECTED = re.compile(r"(?i)(\bconnected with )(.+?)(, aid = )")
 # C:\Users\name, C:/Users/name, /c/Users/name, /Users/name, /home/name
 _USER_DIR = re.compile(r"(?i)((?:[A-Za-z]:|/[A-Za-z])?[\\/](?:Users|home)[\\/])([^\\/\s\"'<>:|]+)")
 # A name below Users may contain spaces ("C:\Users\Hanako Suzuki\..."): with a separator after
-# it, everything up to that separator is the name. Tried before the rule above.
-_USER_DIR_SPACES = re.compile(r"(?i)([\\/]Users[\\/])([^\\/\r\n\t\"'<>:|]+)(?=[\\/])")
+# it, everything up to that separator is the name. Tried before the rule above, and only
+# with a drive in front, so that "GET /api/users/42 HTTP/1.1" keeps its end.
+_USER_DIR_SPACES = re.compile(r"(?i)((?:[A-Za-z]:|/[A-Za-z])[\\/]Users[\\/])([^\\/\r\n\t\"'<>:|]+)(?=[\\/])")
 
 
 def _valid_ipv4(text: str) -> bool:

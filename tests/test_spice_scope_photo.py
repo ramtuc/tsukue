@@ -321,10 +321,14 @@ def test_other_jpeg_names_and_camera_raw_are_not_passed_over(tmp_path, capsys):
         assert img.format == "JPEG"
 
 
+STATE = b"\r\n<Binary File>\r\n\r\n\x1a\xae\x70\xe8\xff"     # the first bytes of a .savestate file
+
+
 def test_every_text_file_of_a_case_is_tidied(tmp_path, monkeypatch, capsys):
     def savebias(deck):                                    # what ".savebias bias.txt" leaves
         (deck.parent / "bias.txt").write_text(f"* .SAVEBIAS from circuit: {deck}\n.nodeset V(out)=0\n", encoding="utf-8")
         (deck.parent / "rc.db").write_bytes(b"\x00\xff binary")
+        (deck.parent / "state.bin").write_bytes(STATE)     # what ".savestate state.bin" leaves
 
     cfg, args = _spice_project(tmp_path, monkeypatch, after_run=savebias)
     assert spice.run(args, cfg) == 0
@@ -333,6 +337,8 @@ def test_every_text_file_of_a_case_is_tidied(tmp_path, monkeypatch, capsys):
     assert not [name for name, text in left.items() if str(tmp_path) in text or "taro" in text]
     (db,) = (tmp_path / "runs").rglob("rc.db")
     assert db.read_bytes() == b"\x00\xff binary"            # a binary file is left as it is
+    (state,) = (tmp_path / "runs").rglob("state.bin")
+    assert state.read_bytes() == STATE                     # whatever its name: .loadstate must read it
     assert "could not tidy" not in capsys.readouterr().err
 
 
