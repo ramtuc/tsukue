@@ -109,6 +109,10 @@ class OwonVds:
     def idn(self) -> str:
         return self.query_text("*IDN?")
 
+    def running(self) -> bool:
+        """False while the scope is stopped. It still answers then, with the waveform it holds."""
+        return self.query_text("*RUNStop?").upper() == "RUN"
+
     def measure(self, channel: int, item: str) -> tuple[float | None, str]:
         """Return (value in base units, raw reply) for one measurement item."""
         if item not in ITEMS:

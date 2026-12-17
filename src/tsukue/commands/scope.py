@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from .. import TsukueError, runs
 from ..scope_owon import ITEMS, OwonVds
@@ -36,6 +37,12 @@ def connect(cfg) -> OwonVds:
     return OwonVds(scope["host"], scope["port"], scope["timeout_s"])
 
 
+def note_if_stopped(scope: OwonVds) -> None:
+    if not scope.running():
+        print("tsukue: note: the scope is stopped; this is the waveform it holds, not the signal now",
+              file=sys.stderr)
+
+
 def cmd_idn(args, cfg) -> int:
     with connect(cfg) as scope:
         print(scope.idn())
@@ -51,6 +58,7 @@ def cmd_send(args, cfg) -> int:
 def measure_many(cfg, channel: int, items: list[str]) -> dict:
     out = {}
     with connect(cfg) as scope:
+        note_if_stopped(scope)
         for item in items:
             value, raw = scope.measure(channel, item)
             out[item] = {"value": value, "raw": raw}
@@ -91,6 +99,7 @@ def draw_wave(samples: list[int], path, title: str) -> None:
 
 def cmd_wave(args, cfg) -> int:
     with connect(cfg) as scope:
+        note_if_stopped(scope)
         samples = scope.wave(args.ch)
     run_dir = runs.new_run(cfg.runs_dir, "scope")
     csv_path = run_dir / f"scope_ch{args.ch}.csv"

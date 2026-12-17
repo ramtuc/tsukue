@@ -45,6 +45,11 @@ def scope_checks(cfg) -> list[dict]:
     checks = []
     try:
         with connect(cfg) as scope:
+            if not scope.running():
+                # A stopped scope keeps answering with the waveform it holds. Those values
+                # say nothing about the program that was just started.
+                return [{"name": "scope: running", "ok": False,
+                         "detail": "the scope is stopped, its values are from an old waveform; press Run/Stop"}]
             for item in cfg["scope"]["check"]:
                 channel, what = item.get("channel", 1), item["measure"]
                 value, raw = scope.measure(channel, what)

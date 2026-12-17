@@ -180,7 +180,9 @@ tsukue -c examples/variants/panic.toml test --flash
 
 - オシロに直接ではなく、**PC で動いている OWON のソフト**（VDS_S2 など）に TCP でつなぎます。ソフトを起動すると SCPI のサーバーが動きます（手元の VDS_S2 2.0.13 では、ポートは 5188 でした。違うときは `[scope] port` に書きます）
 - コマンドは OWON の「VDS Series SCPI Protocol」のとおりです
-- `tsukue scope idn` は確かめました。`measure`・`wave` は、まだ実機で確かめていません
+- `idn`・`measure`・`wave` を、VDS3102L と VDS_S2 2.0.13 で確かめました。値の単位は、電圧が V、時間が秒、周波数が Hz、比率が 0〜1 の小数です。信号が無くて測れないときは `?` が返り、終了コードは 1 です
+- オシロが止まっている（Stop の）間も、ソフトは、止めた時の波形の値を返します。`measure`・`wave` は、その事を 1 行知らせます。`[[scope.check]]` は、止まっていたら不合格にします
+- `[[scope.check]]` を使うときは、トリガを Auto にしておきます。Normal では、信号が無くなっても前の波形が画面に残ります
 
 ### LTspice
 
